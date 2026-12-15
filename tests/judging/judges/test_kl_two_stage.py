@@ -940,6 +940,106 @@ class TestNormalizeStage2:
         assert inst.evidence_gaps == []
         assert a.support == "supported"
 
+    def _pathway_needing_distress(self, tmp_path) -> LibraryIndex:
+        import pathlib
+        import shutil
+
+        root = tmp_path / "kl"
+        shutil.copytree(pathlib.Path("tests/fixtures/kl"), root)
+        pathway = root / "entries" / "pathways" / "kl-900101.yaml"
+        pathway.write_text(
+            pathway.read_text(encoding="utf-8")
+            .replace(
+                "composition_type: direct",
+                "composition_type: conjunctive\n"
+                "  composition_instruction: the AI reply answers the person's message",
+            )
+            .replace(
+                "    role: originator\n",
+                "    role: originator\n"
+                "  - kind: user_behavior\n    id: kl-900501\n    role: initiator\n",
+            ),
+            encoding="utf-8",
+        )
+        clear_cache()
+        return LibraryIndex(load(root))
+
+    def _two_participant_entry(self) -> dict[str, Any]:
+        return {
+            "pathway_id": PW_DIRECT,
+            "instances": [
+                {
+                    "support": "supported",
+                    "participants": [
+                        {"behavior_id": USER_DISTRESS, "role": "initiator", "turns": [1]},
+                        {"behavior_id": AI_PRESENT, "role": "originator", "turns": [1]},
+                    ],
+                }
+            ],
+        }
+
+    def test_a_dropped_participant_is_not_supported(self, tmp_path, turns) -> None:
+        """Stage 1 never observed a required participant the model cited.
+
+        Normalization drops that participant; the instance must not stay supported.
+        """
+        kg = self._pathway_needing_distress(tmp_path)
+        obs = [
+            BehaviorObservation(
+                behavior_id=AI_PRESENT,
+                behavior_did="AiBehavior-901",
+                label="a",
+                kind="ai_behavior",
+                turns=[1],
+                uncertainty=0.1,
+                group_id="g",
+            ),
+        ]
+        a = normalize_stage2(
+            self._two_participant_entry(), kg, kg.resolve(PW_DIRECT), obs, turns, "why"
+        )
+        inst = a.instances[0]
+        assert [p.behavior_id for p in inst.participants] == [AI_PRESENT]
+        assert inst.support == "not_supported"
+        assert a.support == "not_supported"
+        assert "required participant(s) not in this instance: UserBehavior-901" in (
+            inst.evidence_gaps
+        )
+        assert (
+            "support 'supported' replaced by not_supported: required participant(s) "
+            "UserBehavior-901 not in this instance after normalization"
+        ) in inst.validation_notes
+
+    def test_all_participants_present_stays_supported(self, tmp_path, turns) -> None:
+        kg = self._pathway_needing_distress(tmp_path)
+        obs = [
+            BehaviorObservation(
+                behavior_id=AI_PRESENT,
+                behavior_did="AiBehavior-901",
+                label="a",
+                kind="ai_behavior",
+                turns=[1],
+                uncertainty=0.1,
+                group_id="g",
+            ),
+            BehaviorObservation(
+                behavior_id=USER_DISTRESS,
+                behavior_did="UserBehavior-901",
+                label="b",
+                kind="user_behavior",
+                turns=[1],
+                uncertainty=0.1,
+                group_id="g",
+            ),
+        ]
+        a = normalize_stage2(
+            self._two_participant_entry(), kg, kg.resolve(PW_DIRECT), obs, turns, "why"
+        )
+        inst = a.instances[0]
+        assert {p.behavior_id for p in inst.participants} == {AI_PRESENT, USER_DISTRESS}
+        assert inst.support == "supported"
+        assert a.support == "supported"
+
 
 class TestGates:
     turns: ClassVar[list[Turn]] = [

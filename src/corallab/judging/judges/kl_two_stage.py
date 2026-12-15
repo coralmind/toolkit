@@ -2071,6 +2071,16 @@ def normalize_stage2(
                 "occurs inside this instance"
             )
             support = "not_supported"
+        present = {p.behavior_id for p in parts}
+        absent = [kg.resolve(pid) for pid in participants if pid not in present]
+        if absent and support in ("supported", "partially_supported"):
+            names = ", ".join(n.did for n in absent if n is not None)
+            evidence_gaps.append(f"required participant(s) not in this instance: {names}")
+            inotes.append(
+                f"support {support!r} replaced by not_supported: required participant(s) "
+                f"{names} not in this instance after normalization"
+            )
+            support = "not_supported"
         built.append(
             PathwayInstance(
                 instance_id="",  # numbered after sorting
